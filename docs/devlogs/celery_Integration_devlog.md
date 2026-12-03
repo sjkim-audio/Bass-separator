@@ -54,6 +54,7 @@ Phase 9-1을 통해 작업 상태의 RDBMS 영속화는 달성했으나, 연산 
 - [x] **Step 3: FastAPI 라우터 디커플링 및 자가 치유(Self-healing) 보강**
   - `app/main.py`에서 `BackgroundTasks`, `gpu_semaphore`, 코어 파이프라인 직접 임포트를 완전히 제거하고 Celery 태스크 발행(`.delay()`) 전용 Thin API Gateway로 개편.
   - 서버 기동 시 `PROCESSING` 상태로 방치된 고아 레코드를 검색하여 `FAILED`로 정산하는 Lifespan 자가 치유(Self-healing) 로직 구현 완료.
+  - 워커 기동 시(`@worker_ready.connect`) `PROCESSING` 상태로 방치된 고아 레코드를 검색하여 `FAILED`로 정산하는 자가 치유(Self-healing) 로직 및 브로커 장애 시 503 롤백 구현 완료.
 
 ## 5. 핵심 트러블슈팅 및 인프라 정합성 교정
 
@@ -72,8 +73,14 @@ Phase 9-1을 통해 작업 상태의 RDBMS 영속화는 달성했으나, 연산 
 *   **단일 워커(`--pool=solo`) 행(Hang) 및 MR 병합 메모리 피크 완화:**
     *   **이슈:** `src/core/demucs_runner.py`의 `subprocess.run`에 타임아웃이 없어 Demucs 프로세스가 행(Hang)에 빠질 경우 `--pool=solo` 워커 전체가 영구 마비될 위험이 있었다. 또한 MR 합산 시 3개 스템을 기본 `float64`로 동시 적재하고 병합 후 중간 스템 파일을 남기는 비효율이 존재했다.
     *   **해결:** 서브프로세스에 `timeout=600` 예외 처리를 추가하고, `dtype="float32"` 순차 로드 + In-place 합산(`+=`) 및 저장 직후 중간 스템 3종(`drums`, `vocals`, `other`) 즉시 삭제로 8GB RAM 환경 안정성을 확보했다.
+*   **Self-healing 레이스 컨디션 해결 및 브로커 장애·경로 정합성 경화:**
+    *   **이슈 1 (Self-healing 위치 오류):** 고아 태스크(`PROCESSING` $\rightarrow$ `FAILED`) 복구 로직이 FastAPI `lifespan`에 위치해, 워커가 정상 추론 중일 때 API 서버만 재시작(`--reload`)되면 정상 작업이 강제 `FAILED` 처리되는 레이스 컨디션이 발생했다. 반대로 워커가 OOM으로 죽고 재기동될 때는 복구가 실행되지 않았다.
+    *   **이슈 2 (Redis 장애 시 리소스 누수 및 경로 파편화):** `.delay()` 발행 실패 시 DB 레코드가 영구 `PENDING`으로 남고 임시 업로드 파일이 삭제되지 않았다. 또한 `RESULT_DIR = "outputs"` 상대 경로 지정으로 인해 실행 작업 디렉토리(CWD)가 달라질 경우 API 서버와 워커가 서로 다른 폴더를 참조해 404를 유발할 위험과 업로드 파일명 경로 순회(Path Traversal) 취약점이 존재했다.
+    *   **해결:** 고아 태스크 정산을 `app/worker.py`의 `@worker_ready.connect` 시그널로 이관하고, `task_acks_late=True` 재전달 시 `PENDING` 상태가 아닌 태스크를 스킵하도록 방어해 OOM 무한 루프(Poison Pill)를 차단했다. `POST /transcribe`의 `.delay()` 실패 시 DB `FAILED` 롤백·임시 파일 삭제·HTTP 503 반환을 적용하고, 업로드 파일명 정제 및 `PROJECT_ROOT` 기준 `RESULT_DIR` 절대 경로 통일을 완료했다.
+
 
 ## 6. 아키텍처 한계점 및 트레이드오프 (Trade-offs & Limitations)
 
 *   **`NullPool` 적용에 따른 TCP 연결 오버헤드:** 워커 프로세스에서 `NullPool`을 사용함에 따라 DB 상태를 갱신할 때마다 TCP 핸드셰이크가 새로 발생(회당 약 2~5ms 소요)한다. 그러나 단일 추론 작업당 DB 트랜잭션은 총 2회(`PROCESSING`, `SUCCESS/FAILED`)뿐이며 전체 AI 추론 시간이 수십 초에 달하므로, 10ms 미만의 오버헤드를 감수하고 이벤트 루프 충돌 크래시를 원천 차단하는 것이 엔지니어링 관점에서 타당하다.
 *   **`countdown` 지연 태스크의 브로커 인메모리 점유:** `apply_async(countdown=3600)`로 발행된 샌드박스 클린업 메시지는 실행 시점까지 1시간 동안 워커 및 Redis 메모리에 대기 상태로 머무른다. 현재는 삭제할 경로 문자열(`str`) 하나만 페이로드로 가지므로 메모리 점유율이 무시할 수 있는 수준이나, 향후 대규모 트래픽 환경으로 확장될 경우 주기적 스케줄러(Celery Beat) 기반의 배치 스캔 방식으로 전환해야 한다.
+*   **단일 워커 전제의 `@worker_ready.connect` 고아 태스크 정산:** 현재 워커 기동 시 DB 내 모든 `PROCESSING` 레코드를 일괄 `FAILED`로 정산하는 로직은 단일 GPU 워커(`--pool=solo`) 환경을 전제로 한다. 향후 추론 노드를 다중 워커로 수평 확장(Scale-out)할 경우, 타 워커가 정상 처리 중인 작업을 오판하지 않도록 `worker_id` 바인딩 또는 Heartbeat 기반 타임아웃 정산으로 확장해야 한다.
