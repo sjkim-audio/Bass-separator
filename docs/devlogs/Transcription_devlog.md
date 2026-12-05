@@ -168,6 +168,7 @@ E |---------------------------------------------3--|---------3-----4-----3------
 | **단일 프레임 노이즈에 의한 5현 오판 (Premature 5-String Detection)** | 디바운싱 및 플럭 노이즈 제거 이전에 원시 프레임 배열(`midi_array`)의 최솟값만으로 5현 여부를 선행 판별하여, 단 1프레임(10ms)의 저역대 스파이크 노이즈(MIDI 28 미만)에도 5현 모드가 강제 활성화됨. | `is_5_string` 판별 시점을 모든 프레임 디바운싱과 기호 영역 가비지 피치 제거(`_post_process_garbage_pitch`)가 완료된 직후로 이동하여 유효 노트 기준으로만 5현 개방 여부를 결정하도록 수정. |
 | **주파수-MIDI 초월함수 왕복 연산 오버헤드 (Redundant Hz-MIDI Conversion)** | 이미 정수형 `midi_note`를 보유한 상태에서 후보군 탐색을 위해 `midi_to_hz` 호출 후 내부에서 다시 `hz_to_midi`로 역변환하는 불필요한 연산이 매 노트마다 반복 수행됨. | `PitchParser` 내부에 정수형 MIDI 노트를 직접 입력받는 `_get_candidates_by_midi` 헬퍼 메서드를 분리하여 불필요한 부동소수점 초월함수 왕복 연산을 제거. |
 | **BPM 추출 실패 시 MIDI 타임베이스 붕괴 (Zero-BPM Tick Corruption)** | 무음이나 비트 추적 실패로 `bpm=0.0`이 반환될 경우, `MidiRenderer`의 `ticks_per_second`가 0이 되어 모든 노트의 `delta_ticks`가 0초에 동시 중첩되는 현상 발생. | `MidiRenderer.render_midi` 진입부에 Fallback 방어 로직(`safe_bpm = bpm if bpm > 0 else 120.0`)을 추가하여 템포 추출 실패 시에도 물리적 시간축(Timebase) 무결성을 보장. |
+| **CLI 모듈 임포트 경로 충돌 (`ModuleNotFoundError`)** | 단독 실행 래퍼인 `src/main.py`는 `from core.*`를 사용하는 반면, 내부에서 호출하는 `src/core/pipeline.py`는 `from src.*`를 사용하여 `python -m src.main`과 `python src/main.py` 어느 방식으로도 CLI 실행이 불가능함. 또한 예외 발생 시 종료 코드 `0`으로 정상 종료되는 결함 존재. | `src/main.py`의 임포트를 `from src.core.*` 절대 경로로 통일하여 프로젝트 루트 기준 `python -m src.main` 실행을 정상화하고, 파이프라인 실패 시 `sys.exit(1)`을 반환하도록 교정. |
 
 ---
 
