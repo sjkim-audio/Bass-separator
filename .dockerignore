@@ -1,0 +1,70 @@
+# Version control
+.git
+.gitignore
+
+# Secrets & local environment files (inject via docker-compose / runtime env instead)
+.env
+.env.*
+
+# Python bytecode, caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+
+# Research, notebooks & documentation (prevent unnecessary COPY layer invalidation)
+notebooks/
+docs/
+README.md
+LICENSE
+*.ipynb
+.ipynb_checkpoints/
+
+# Docker & IDE/OS metadata
+Dockerfile
+docker-compose.yml
+.dockerignore
+.vscode/
+.idea/
+.cursorignore
+.cursorindexingignore
+.DS_Store
+Thumbs.db
+
+# Runtime artifacts, temp uploads & evaluation outputs
+outputs/
+app/temp_uploads/
+separated/
+results/
+*.log
+celerybeat-schedule
+celerybeat.pid
+*.sqlite3
+
+# Datasets, local model caches & heavy binary media
+dataset/
+data/
+drive/
+model_cache/
+crepe_cache/
+checkpoints/
+runs/
+wandb/
+*.wav
+*.mp3
+*.flac
+*.mid
+*.zip
+*.tar.gz
+*.pth
+*.pt
+*.h5
