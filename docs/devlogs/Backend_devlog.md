@@ -120,6 +120,7 @@
 | **Python 3.14 C-확장 빌드 크래시 및 의존성 불일치** | WSL2 기본 Python 3.14 환경에서 `numba`/`llvmlite` 등 오디오 패키지의 사전 컴파일 Wheel이 부재하고, 폐기된 `museval`이 `requirements.txt`에 잔존하여 빌드 에러 유발. | `uv` 패키지 매니저를 도입해 `Dockerfile` 표준인 **Python 3.10 격리 환경**을 구축하고, `museval` 제거 및 `mir_eval`, `numpy<2.0.0` 상한선 고정으로 의존성을 정규화함. |
 | **Self-healing 레이스 컨디션 및 브로커 장애 시 고아 리소스 누수** | 고아 태스크 복구가 FastAPI `lifespan`에 있어 API 재시작 시 워커의 정상 추론이 강제 `FAILED` 처리되었으며, Redis 다운으로 `.delay()` 실패 시 영구 `PENDING` 레코드와 임시 업로드 파일이 잔존함. 또한 `RESULT_DIR` 상대 경로 참조로 CWD 불일치 시 다운로드 404 위험 존재. | DB 고아 정산을 `app/worker.py`의 `@worker_ready.connect`로 이관하고 `PENDING` 외 재전달 태스크 스킵 가드를 추가함. `.delay()` 실패 시 DB `FAILED` 롤백·임시 파일 삭제·HTTP 503 반환 및 `PROJECT_ROOT` 기준 절대 경로 통일 적용. |
 | **Docker 빌드 컨텍스트 비대화 및 로컬 시크릿 유입 위험** | `.dockerignore`가 부재한 상태에서 `Dockerfile`이 `COPY . .`을 수행하여, `notebooks/`, `.git/`, `.env`, `outputs/`, `app/temp_uploads/`, `results/`까지 이미지에 포함될 위험과 문서 수정 시 불필요한 빌드 캐시 무효화가 발생함. | `.dockerignore`를 신설하여 버전 관리·로컬 시크릿(`.env*`)·가상환경·노트북·런타임 산출물·문서를 빌드 컨텍스트에서 제외하고, 컨테이너 기동 마이그레이션에 필수적인 `alembic/` 및 `alembic.ini`만 보존함. |
+| **공개 템플릿 및 코드 내 로컬 DB 자격증명 하드코딩** | `.env.example`, `app/database/core.py`, `alembic/env.py`의 `DATABASE_URL` 기본 폴백 문자열에 개인 로컬 PostgreSQL 계정·비밀번호가 평문으로 노출되어 배포 위생 및 보안 리스크 존재. 또한 `alembic/env.py`의 `set_main_option` 호출 시 URL 인코딩 문자(`%`)가 `configparser` 보간 에러를 유발할 위험 존재. | 실제 자격증명을 표준 플레이스홀더(`postgres:your_password`)로 일괄 치환하고, `alembic/env.py`에 `%` 이스케이프(`replace("%", "%%")`)를 적용하여 접속 정보를 `.env` 및 컨테이너 환경 변수 주입으로 단일화함. |
 
 ---
 
