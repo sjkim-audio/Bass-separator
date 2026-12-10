@@ -9,10 +9,10 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
 
-# 로컬 .env 파일 자동 로드
+# 로컬 .env 파일 자동 로드 (override=False로 Docker Compose 환경변수 우선순위 보존)
 load_dotenv(override=False)
 
-# ORM 모델 임포트 (경로 인식)
+# ORM 모델 임포트 (경로 인식 및 Base.metadata 테이블 등록)
 from app.database.models import Base
 import app.database.models  # noqa
 
@@ -21,15 +21,17 @@ config = context.config
 # 동적 데이터베이스 URL 바인딩 (.env 또는 시스템 환경변수 참조)
 database_url = os.getenv(
     "DATABASE_URL",
-    "postgresql+asyncpg://sjkim:8721@localhost:5432/bass_db"
+    "postgresql+asyncpg://postgres:your_password@localhost:5432/bass_db",
 )
-config.set_main_option("sqlalchemy.url", database_url)
+# configparser의 '%' 보간 문법 충돌 방지 (URL 인코딩된 특수문자 비밀번호 대응)
+config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # ORM 모델의 메타데이터 연결
 target_metadata = Base.metadata
+
 
 def run_migrations_offline() -> None:
     url = config.get_main_option("sqlalchemy.url")
@@ -42,10 +44,12 @@ def run_migrations_offline() -> None:
     with context.begin_transaction():
         context.run_migrations()
 
+
 def do_run_migrations(connection: Connection) -> None:
     context.configure(connection=connection, target_metadata=target_metadata)
     with context.begin_transaction():
         context.run_migrations()
+
 
 async def run_async_migrations() -> None:
     connectable = async_engine_from_config(
@@ -57,8 +61,10 @@ async def run_async_migrations() -> None:
         await connection.run_sync(do_run_migrations)
     await connectable.dispose()
 
+
 def run_migrations_online() -> None:
     asyncio.run(run_async_migrations())
+
 
 if context.is_offline_mode():
     run_migrations_offline()
