@@ -2,7 +2,7 @@
 
 * **Status:** Accepted (Supersedes previous decision dated 2026-02-17)
 * **Date:** 2026-02-28
-* **Related Documents:** [Algorithm_selection_devlog.md](./docs/Algorithm_selection_devlog.md), [Transcription_devlog.md](./docs/Transcription_devlog.md)
+* **Related Documents:** [Separate_Algorithm_selection_devlog.md](../devlogs/Separate_Algorithm_selection_devlog.md), [Transcription_devlog.md](../devlogs/Transcription_devlog.md)
 
 ## 1. Context (배경)
 
@@ -51,6 +51,3 @@
 ## 6. Addendum (2026-11-22)
 * **Memory & Disk Overhead Mitigation:** 기존 4-Stem 후처리 시 3개 스템을 `float64`로 동시 적재하던 방식은 8GB RAM 환경에서 불필요한 메모리 피크를 유발했다. 이를 `sf.read(..., dtype="float32")` 순차 로드 및 In-place 합산(`+=`)으로 교체하고, `bassless_backing.wav` 저장 직후 중간 스템 3종(`drums`, `vocals`, `other`)을 즉시 삭제하도록 개선하여 RAM 및 샌드박스 디스크 점유를 최소화했다.
 * **Subprocess Hang Defense:** 단일 워커(`--pool=solo`) 영구 마비를 막기 위해 Demucs 서브프로세스 실행에 `timeout=600` 제한을 추가했다.
-
-
-
