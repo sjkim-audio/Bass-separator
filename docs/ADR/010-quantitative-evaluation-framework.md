@@ -2,7 +2,7 @@
 
 * **Status:** Accepted
 * **Date:** 2026-03-01 (Retroactively Documented for Phase 8)
-* **Related Documents:** [pitch_track_tunning_devlog.md](../devlogs/pitch_track_tunning_devlog.md), [Transcription_Algorithm_Roadmap.md](../planning/Transcription_Algorithm_Roadmap.md)
+* **Related Documents:** [pitch_track_tunning_devlog.md](../devlogs/pitch_track_tunning_devlog.md), [pipeline_module_roadmap.md](../planning/pipeline_module_roadmap.md), [evaluation_devlog.md](../devlogs/evaluation_devlog.md)
 
 ## 1. Context (배경)
 
@@ -44,3 +44,7 @@ Phase 6까지 파이프라인(CREPE 파라미터 튜닝, 파서의 임계값 설
 * **Negative & Limitations:**
   * 정답 데이터셋(Slakh2100 등)과 예측 오디오를 동시에 로드하여 오차를 연산하므로, 평가 스크립트 실행 시 막대한 CPU 연산과 VRAM 오버헤드가 발생한다.
   * **근본적 한계 (Ground Truth Flaw):** 벤치마크에 사용되는 정답 MIDI 파일이 사람이 직접 연주한 미세한 타이밍(Micro-timing)이나 슬랩 등의 주법 특성을 완벽히 담고 있지 않은 '단순 렌더링/퀀타이즈 오디오'일 경우, **우리의 AI 파이프라인이 베이시스트의 실제 연주를 더 정확히 잡아내더라도 오히려 정답과 다르다며 F1-Score가 낮게 측정되는 모순**이 발생할 수 있다. 따라서 이 정량 지표를 맹신해서는 안 되며, 반드시 전문가의 정성 평가(Human Evaluation)와 병행해야 한다.
+
+## 6. Addendum (2026-12-16)
+* **Separation Engine Migration (`museval` -> `mir_eval.separation`):** `museval` 패키지 업데이트에 따른 `eval_bss_v4` API 소실로 인해, 소스 분리 평가 엔진을 `mir_eval.separation.bss_eval_sources`로 전면 마이그레이션하고 `requirements.txt`에서 `museval` 의존성을 제거했다.
+* **2-Channel SIR Calibration & CLI Hardening:** 단일 타겟 입력 시 SIR이 무한대(`inf`)로 수렴하는 문제를 해결하기 위해 `Mix - Bass` 감산 기반 2채널 평가로 확장했으며, `run_eval.py`의 `--mix` 선택 인자 및 미제공 시 1-source 안전 폴백을 적용해 분리 평가 CLI 무결성을 확보했다.
