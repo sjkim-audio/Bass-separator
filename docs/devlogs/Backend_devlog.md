@@ -10,7 +10,7 @@
 > Phase 6 Completed (DSP Parameter Optimization & E2E Debugging)
 > Phase 7 Completed (Task Isolation & VRAM Recovery Mechanism)
 > Phase 8 Completed (DataOps Streaming Architecture & Evaluation Framework)
-> Phase 9 In Progress (SQL Persistence & Celery + Redis Distributed Task Queue)
+> Phase 9 Completed (SQL Persistence & Celery + Redis Distributed Task Queue — Current Pause Milestone)
 
 ## 1. Overview
 이 프로젝트는 완성된 오디오 전사(Transcription) 파이프라인을 다수의 클라이언트(웹/앱)가 호출할 수 있도록 **FastAPI 기반의 RESTful API 서버로 전환**하고, 안정적인 서비스 구동을 위한 **Docker 인프라 환경**을 구축하는 과정을 기록합니다.
@@ -25,7 +25,7 @@
 
 최근(Phase 8)에는 대규모 정량 평가를 위한 **DataOps 파이프라인 및 평가 프레임워크**를 구축했습니다. 100GB에 달하는 벤치마크 데이터셋(Slakh2100)을 로컬 환경의 스토리지 및 메모리 병목 없이 처리하기 위해, 2-Pass 스트리밍 추출 아키텍처를 설계했습니다. 또한 정답 데이터의 옥타브 편향과 위상 지연을 교정하는 도메인 정규화 로직을 평가기(Evaluator) 인프라에 내장하여, 향후 MLOps 고도화를 위한 객관적 기반을 마련했습니다.
 
-최근(Phase 9)에는 로컬 파일 시스템에 의존하던 무상태(Stateless) 구조를 탈피하고 대규모 트래픽에 대응하기 위한 **비동기 영속성(SQL) 및 분산 작업 큐(Celery + Redis) 아키텍처**로 진입했습니다. PostgreSQL과 `SQLAlchemy 2.0 (asyncpg)` 기반의 단명 세션(Short-lived Session) 패턴을 도입하여 긴 추론 시간 동안 발생하는 DB 커넥션 풀 고갈을 방어했으며, 8GB RAM 로컬 환경의 Docker VMM 프리징 현상을 극복하기 위해 개발 환경을 WSL2 네이티브로 피벗(Pivot)했습니다. 이어서 FastAPI 내부의 `asyncio.Semaphore(1)`와 `BackgroundTasks`를 걷어내고 Redis 브로커와 Celery 추론 워커를 물리적으로 분리하여, GPU OOM 크래시 발생 시에도 API 게이트웨이의 생존성(Survivability)을 보장하는 분산 서빙 기반을 구축하고 있습니다.
+최근(Phase 9)에는 로컬 파일 시스템에 의존하던 무상태(Stateless) 구조를 탈피하고 대규모 트래픽에 대응하기 위한 **비동기 영속성(SQL) 및 분산 작업 큐(Celery + Redis) 아키텍처**를 완결했습니다. PostgreSQL과 `SQLAlchemy 2.0 (asyncpg)` 기반의 단명 세션(Short-lived Session) 패턴을 도입하여 긴 추론 시간 동안 발생하는 DB 커넥션 풀 고갈을 방어했으며, 8GB RAM 로컬 환경의 Docker VMM 프리징 현상을 극복하기 위해 개발 환경을 WSL2 네이티브로 피벗(Pivot)했습니다. 이어서 FastAPI 내부의 `asyncio.Semaphore(1)`와 `BackgroundTasks`를 걷어내고 Redis 브로커와 Celery 추론 워커(`--pool=solo`)를 물리적으로 분리했으며, `@worker_ready.connect` 자가 치유(Self-healing), 브로커 장애 시 503 롤백, 절대 경로 통일 및 배포 위생 경화를 끝으로 Phase 9 마일스톤을 마감했습니다.
 
 ---
 
@@ -72,11 +72,11 @@
 
 ### Step 10: Async RDBMS Persistence & Short-lived Session Isolation (Phase 9-1)
 - **Problem:** 작업 상태를 로컬 디렉토리 내 JSON 파일 유무로 추적함에 따라 폴링 시 디스크 I/O 병목이 발생했고, 서버 재시작 시 작업 상태가 증발했습니다. 또한 수십 초가 걸리는 딥러닝 연산 동안 DB 세션을 열어두면 커넥션 풀이 고갈되는 문제가 있었습니다.
-- **Optimization:** `PostgreSQL`, `SQLAlchemy 2.0 (asyncpg)`, `Alembic`을 도입하여 상태 관리(PENDING -> PROCESSING -> SUCCESS/FAILED)를 RDBMS로 이관했습니다. 이때 상태 전이 시점에만 세션을 짧게 열고 즉시 닫는 **Short-lived Session 패턴**을 적용하여 딥러닝 연산 스레드와 DB 트랜잭션을 완벽히 격리했습니다. (자세한 내용은 [SQL_Integration_devlog.md](./SQL_Integration_devlog.md) 참조)
+- **Optimization:** `PostgreSQL`, `SQLAlchemy 2.0 (asyncpg)`, `Alembic`을 도입하여 상태 관리(PENDING -> PROCESSING -> SUCCESS/FAILED)를 RDBMS로 이관했습니다. 이때 상태 전이 시점에만 세션을 짧게 열고 즉시 닫는 **Short-lived Session 패턴**을 적용하여 딥러닝 연산 스레드와 DB 트랜잭션을 완벽히 격리했습니다. (자세한 내용은 [SQL_Integration_devlog.md](./SQL_Integration_devlog.md) 및 [ADR-017](../ADR/017-short-lived-session-and-computation-isolation.md) 참조)
 
 ### Step 11: Distributed Task Queue & Worker Isolation (Phase 9-2)
 - **Problem:** 단일 FastAPI 프로세스 내부에서 `BackgroundTasks`와 `asyncio.Semaphore(1)`로 추론을 제어하는 모놀리식 구조는, 무거운 오디오 추론 중 GPU OOM이나 프로세스 크래시가 발생할 경우 웹 서버(API Gateway) 전체가 동반 다운되는 단일 장애점(SPOF) 한계를 안고 있었습니다.
-- **Optimization:** **Redis(Message Broker)**와 **Celery Worker**를 도입하여 API 서버와 추론 워커의 프로세스를 물리적으로 분리했습니다. PyTorch CUDA 컨텍스트의 `fork()` 데드락 및 VRAM 중첩을 막기 위해 워커를 `--pool=solo` 단일 순차 실행 모드로 구성하고, 작업 결과 메타데이터는 Redis에 중복 적재하지 않고(`task_ignore_result=True`) PostgreSQL을 단일 진실 공급원(SSOT)으로 유지했습니다.
+- **Optimization:** **Redis(Message Broker)**와 **Celery Worker**를 도입하여 API 서버와 추론 워커의 프로세스를 물리적으로 분리했습니다. PyTorch CUDA 컨텍스트의 `fork()` 데드락 및 VRAM 중첩을 막기 위해 워커를 `--pool=solo` 단일 순차 실행 모드로 구성하고, 작업 결과 메타데이터는 Redis에 중복 적재하지 않고(`task_ignore_result=True`) PostgreSQL을 단일 진실 공급원(SSOT)으로 유지했습니다. 또한 고아 태스크 정산을 워커 기동 시그널(`@worker_ready.connect`)로 이관하고 Redis 브로커 장애 시 503 롤백과 절대 경로 샌드박스를 적용해 분산 서빙 안정성을 완성했습니다. (자세한 내용은 [Celery_Integration_devlog.md](./Celery_Integration_devlog.md) 및 [ADR-019](../ADR/019-celery-redis-distributed-task-queue.md) 참조)
 
 ---
 
@@ -115,7 +115,6 @@
 | **장기 추론 중 DB 커넥션 풀 고갈 위험** | 수십 초가 소요되는 GPU 추론 스레드 실행 동안 비동기 DB 세션을 점유(Hold)할 경우 제한된 커넥션 풀(`pool_size=5`)이 즉시 고갈됨. | 상태 전이(PENDING/PROCESSING/SUCCESS/FAILED) 시점에만 `AsyncSessionLocal`을 열어 커밋 후 즉시 닫는 **Short-lived Session 패턴**을 적용하고 코어 파이프라인을 DB와 완전 격리함. |
 | **8GB RAM 환경의 Docker VMM 시스템 프리징** | 무거운 딥러닝 모델(Demucs, CREPE)과 PostgreSQL 컨테이너를 Docker Desktop으로 동시 구동 시 VMM 메모리 잠금 및 9p 프로토콜 I/O 병목으로 호스트 OS 전체가 멈춤. | 로컬 개발 환경을 **WSL2 리눅스 네이티브(ext4) 환경으로 전면 이주(Pivot)**하고, 로컬(`localhost`)과 운영(`db`, `redis`) 환경 변수를 이원화하여 대응함. |
 | **신규 컨테이너 기동 시 DB 테이블 누락 (`UndefinedTable`)** | `docker-compose up`으로 빈 DB 컨테이너와 API 서버 최초 구동 시, 마이그레이션이 자동 실행되지 않아 `transcription_tasks` 테이블 부재 에러 발생. | `docker-compose.yml`의 `api` 구동 명령어에 `alembic upgrade head && uvicorn ...` 체이닝을 적용하여 서버 기동 전 스키마 최신화를 보장함. |
-| **프론트엔드 샌드박스 URL 불일치 (Static Serving 404)** | 백엔드 출력 경로는 `outputs/{task_id}/` 샌드박스로 평탄화되었으나, Streamlit(`app.py`)이 레거시 `htdemucs/` 하위 경로를 호출하여 오디오 및 MIDI 로드 시 404 발생. | 프론트엔드 내 경로 하드코딩을 제거하고 백엔드 `TranscriptionMetadata` DTO의 URL 필드를 단일 진실 공급원(SSOT)으로 참조하도록 통일함. |
 | **Celery 기본 `prefork` 풀과 PyTorch CUDA 데드락** | Celery의 기본 멀티프로세싱(`prefork`)은 OS `fork()`를 사용하여 PyTorch CUDA 컨텍스트 재초기화 에러(`RuntimeError`) 및 VRAM OOM을 유발함. | 워커 실행 옵션을 **`--pool=solo`** 및 `worker_prefetch_multiplier=1`로 강제하여 프로세스 포크 없이 단일 GPU 추론을 안전하게 직렬화함. |
 | **Python 3.14 C-확장 빌드 크래시 및 의존성 불일치** | WSL2 기본 Python 3.14 환경에서 `numba`/`llvmlite` 등 오디오 패키지의 사전 컴파일 Wheel이 부재하고, 폐기된 `museval`이 `requirements.txt`에 잔존하여 빌드 에러 유발. | `uv` 패키지 매니저를 도입해 `Dockerfile` 표준인 **Python 3.10 격리 환경**을 구축하고, `museval` 제거 및 `mir_eval`, `numpy<2.0.0` 상한선 고정으로 의존성을 정규화함. |
 | **Self-healing 레이스 컨디션 및 브로커 장애 시 고아 리소스 누수** | 고아 태스크 복구가 FastAPI `lifespan`에 있어 API 재시작 시 워커의 정상 추론이 강제 `FAILED` 처리되었으며, Redis 다운으로 `.delay()` 실패 시 영구 `PENDING` 레코드와 임시 업로드 파일이 잔존함. 또한 `RESULT_DIR` 상대 경로 참조로 CWD 불일치 시 다운로드 404 위험 존재. | DB 고아 정산을 `app/worker.py`의 `@worker_ready.connect`로 이관하고 `PENDING` 외 재전달 태스크 스킵 가드를 추가함. `.delay()` 실패 시 DB `FAILED` 롤백·임시 파일 삭제·HTTP 503 반환 및 `PROJECT_ROOT` 기준 절대 경로 통일 적용. |
@@ -136,7 +135,7 @@
 - [x] **DataOps Streaming Pipeline (Phase 8):** Slakh2100 데이터셋 2-Pass 스트리밍 추출 및 평가 도메인 정규화 인프라 확립.
 - [x] **Action 1: Baseline F1-Score Quantification:** 정규화된 평가기를 가동하여 양자화 패널티 해소 후 E2E F1-Score 상한선(63.03%) 측정 및 코어 동결 완료.
 - [x] **Async SQL Persistence (Phase 9-1):** PostgreSQL, SQLAlchemy 2.0(`asyncpg`), Alembic 기반 상태 영속화 및 Short-lived Session 아키텍처 구축 완료.
-- [ ] **Distributed Task Queue (Phase 9-2 - In Progress):** 단일 노드의 한계를 넘어 API 서버 생존성을 보장하기 위해 **Celery + Redis** 기반 비동기 분산 큐잉 시스템으로 전환 중 (Step 1 인프라 뼈대 완료).
+- [x] **Distributed Task Queue (Phase 9-2):** 단일 노드의 한계를 넘어 API 서버 생존성을 보장하는 **Celery + Redis** 기반 비동기 분산 큐잉, 워커 격리(`--pool=solo`), `@worker_ready.connect` 자가 치유 및 503 롤백 구축 완료.
 - [ ] **SSE Real-time Streaming (Phase 10):** 3초 주기 HTTP 폴링 방식을 폐기하고 Server-Sent Events(SSE) 단방향 상태 스트리밍 및 DTO 렌더링 오프로딩 구현.
 - [ ] **Source Separation Hot-swap (Phase 11):** Demucs의 왜곡(SAR) 한계 돌파를 위한 `BS-RoFormer` 도입 및 어댑터 기반 무중단 핫스왑 체계 구축.
 - [ ] **Standard Notation Serialization Engine (Phase 13):** 텍스트 기반 ASCII 타브를 넘어 **MusicXML 또는 GuitarPro 파일(.gp5)** 포맷을 직접 생성하는 렌더러 구축.
