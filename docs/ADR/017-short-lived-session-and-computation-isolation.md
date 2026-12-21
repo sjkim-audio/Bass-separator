@@ -7,18 +7,18 @@
 
 ## 1. Context (배경)
 
-Phase 9에서 데이터 영속성을 위해 PostgreSQL과 비동기 ORM(`SQLAlchemy 2.0` + `asyncpg`)을 도입했다[cite: 1]. 
+Phase 9에서 데이터 영속성을 위해 PostgreSQL과 비동기 ORM(`SQLAlchemy 2.0` + `asyncpg`)을 도입했다. 
 API 라우터에서 작업의 상태(PENDING, PROCESSING, SUCCESS, FAILED)를 기록하기 위해 DB 세션을 사용하게 되는데, 초기 구상에서는 하나의 API 요청 라이프사이클 전체를 단일 DB 세션으로 묶어 처리하는 방식을 고려했다.
 
 하지만 본 프로젝트의 핵심 도메인인 오디오 분리(Demucs) 및 피치 추적(CREPE) 연산은 짧게는 수십 초에서 길게는 수 분이 소요되는 무거운 작업이다. 
-딥러닝 워커 스레드가 실행되는 동안 DB 커넥션을 닫지 않고 유지(Hold)할 경우, 다중 요청 유입 시 커넥션 풀(`pool_size=5`)이 순식간에 고갈되어 후속 클라이언트들이 DB 타임아웃 에러를 겪거나 데드락(Deadlock)에 빠지는 치명적인 인프라 장애가 예상되었다[cite: 1].
+딥러닝 워커 스레드가 실행되는 동안 DB 커넥션을 닫지 않고 유지(Hold)할 경우, 다중 요청 유입 시 커넥션 풀(`pool_size=5`)이 순식간에 고갈되어 후속 클라이언트들이 DB 타임아웃 에러를 겪거나 데드락(Deadlock)에 빠지는 치명적인 인프라 장애가 예상되었다.
 
 ## 2. Decision (결정)
 
-DB 세션의 점유 시간을 최소화하고 코어 연산을 보호하기 위해 **단명 세션(Short-lived Session) 패턴** 및 **DB-연산 책임 격리** 아키텍처를 채택한다[cite: 1].
+DB 세션의 점유 시간을 최소화하고 코어 연산을 보호하기 위해 **단명 세션(Short-lived Session) 패턴** 및 **DB-연산 책임 격리** 아키텍처를 채택한다.
 
-1. **상태 기록 시점 분리:** API 루프 내에서 DB 세션을 한 번만 여는 것이 아니라, 1) 작업 수락(PENDING), 2) 추론 시작 전(PROCESSING), 3) 추론 완료 후(SUCCESS/FAILED) 등 DB 업데이트가 필요한 찰나의 순간에만 `async with AsyncSessionLocal() as db:`를 열어 상태를 커밋하고 **즉시 커넥션을 풀에 반환(Close)**한다[cite: 1].
-2. **코어 파이프라인의 DB 무관성(Agnosticism):** `loop.run_in_executor`를 통해 넘겨지는 딥러닝 연산 컨텍스트 내부로는 어떠한 DB 세션 객체나 ORM 모델도 전달하지 않는다. 오직 파일 경로(String) 등 순수 원시 데이터만 넘겨, 코어 파이프라인(`pipeline.py`)이 데이터베이스의 존재를 전혀 모른 채 연산에만 집중하도록 격리한다[cite: 1].
+1. **상태 기록 시점 분리:** API 루프 내에서 DB 세션을 한 번만 여는 것이 아니라, 1) 작업 수락(PENDING), 2) 추론 시작 전(PROCESSING), 3) 추론 완료 후(SUCCESS/FAILED) 등 DB 업데이트가 필요한 찰나의 순간에만 `async with AsyncSessionLocal() as db:`를 열어 상태를 커밋하고 **즉시 커넥션을 풀에 반환(Close)**한다.
+2. **코어 파이프라인의 DB 무관성(Agnosticism):** `loop.run_in_executor`를 통해 넘겨지는 딥러닝 연산 컨텍스트 내부로는 어떠한 DB 세션 객체나 ORM 모델도 전달하지 않는다. 오직 파일 경로(String) 등 순수 원시 데이터만 넘겨, 코어 파이프라인(`pipeline.py`)이 데이터베이스의 존재를 전혀 모른 채 연산에만 집중하도록 격리한다.
 
 ## 3. Rationale (의사결정 근거)
 
@@ -31,7 +31,7 @@ AI 알고리즘 모듈(`src/core/pipeline.py`)은 오디오를 받아 악보 데
 ## 4. Consequences (결과)
 
 * **Positive:** 
-    * 긴 추론 시간에도 불구하고 DB 커넥션 릭(Leak)이나 풀 고갈 현상이 원천 차단되었다[cite: 1].
-    * 웹 서버(FastAPI)와 인프라(DB), 그리고 AI 도메인의 역할 분리(SoC)가 명확해졌다[cite: 1].
+    * 긴 추론 시간에도 불구하고 DB 커넥션 릭(Leak)이나 풀 고갈 현상이 원천 차단되었다.
+    * 웹 서버(FastAPI)와 인프라(DB), 그리고 AI 도메인의 역할 분리(SoC)가 명확해졌다.
 * **Negative & Limitations:** 
-    * 단일 태스크의 전체 상태 전이를 처리하기 위해 `app/main.py` 내부에서 DB 세션을 열고 닫는 보일러플레이트 코드(`async with ...`)가 3~4번 중복 발생하여 코드의 길이는 다소 길어졌다[cite: 1]. (이는 인프라 안정성을 위해 수용한 트레이드오프다.)
+    * 단일 태스크의 전체 상태 전이를 처리하기 위해 `app/main.py` 내부에서 DB 세션을 열고 닫는 보일러플레이트 코드(`async with ...`)가 3~4번 중복 발생하여 코드의 길이는 다소 길어졌다. (이는 인프라 안정성을 위해 수용한 트레이드오프다.)
