@@ -1,8 +1,9 @@
 # [ADR-002] 백엔드 프레임워크 및 인프라 환경(Docker) 도입
 
-* **Status:** Accepted
+* **Status:** Partially Superseded by [ADR-015](./015-os-agnostic-subprocess-and-hybrid-async-delegation.md), [ADR-018](./018-local-wsl2-native-pivot.md), [ADR-019](./019-celery-redis-distributed-task-queue.md)
 * **Date:** 2026-02-20
 * **Category:** Backend-Infra
+* **Related Documents:** [Backend_devlog.md](../devlogs/Backend_devlog.md), [015-os-agnostic-subprocess-and-hybrid-async-delegation.md](./015-os-agnostic-subprocess-and-hybrid-async-delegation.md), [018-local-wsl2-native-pivot.md](./018-local-wsl2-native-pivot.md), [019-celery-redis-distributed-task-queue.md](./019-celery-redis-distributed-task-queue.md)
 
 ## 1. Context (배경)
 
@@ -41,3 +42,9 @@
 ## 5. Addendum (2026-03-06)
 * **Event Loop Blocking Issue Resolved:** 초기 구현 시 `app/main.py`의 엔드포인트가 `async def`로 선언되어, 문서 3.1항의 의도와 달리 Uvicorn의 메인 이벤트 루프를 블로킹하는 치명적 결함이 발견되었다. 이를 일반 `def`로 수정하여 Starlette의 외부 스레드풀(Threadpool)로 추론 연산을 정상 오프로딩하도록 교정 완료함.
 * **Storage Leak Prevention:** `BackgroundTasks`를 도입하여 API 응답 직후 임시 파일(WAV)이 디스크에서 안전하게 삭제되도록 조치함.
+
+## 6. Addendum (2026-12-23)
+본 문서의 **FastAPI 채택** 및 **프로덕션 배포용 Docker 컨테이너화(`python:3.10-slim`)** 결정은 현재까지 유효하나, 세부 실행 아키텍처는 후속 ADR에 의해 다음과 같이 대체되었다.
+* **Direct Import 폐기 (`ADR-015`):** FastAPI 프로세스 내 장기 VRAM 누수 방어를 위해 Demucs 추론을 OS 독립적 서브프로세스(`subprocess.run`) + `loop.run_in_executor` 스레드풀 위임 구조로 회귀했다.
+* **로컬 개발 환경 이주 (`ADR-018`):** 8GB RAM 호스트의 Docker VMM 프리징 및 9p I/O 병목 회피를 위해 로컬 개발은 WSL2 네이티브(ext4)로 피벗했으며, `docker-compose.yml`은 배포용 4-서비스 스택(`db`, `redis`, `api`, `worker`)과 공유 볼륨(`temp_uploads`, `outputs`, `crepe_cache`, `postgres_data`) 중심으로 재구성되었다.
+* **API-워커 프로세스 분리 (`ADR-019`):** `def` 스레드풀 추론과 `BackgroundTasks` 임시 파일 정리를 전면 제거하고, `app/main.py`는 비동기 DB 기록 및 Redis 큐 발행(`.delay()`)만 수행하는 `async def` Thin API Gateway로, 실제 추론 및 파일 정리는 독립 Celery 워커(`app/worker.py`, `--pool=solo`)로 이관했다.
