@@ -1,8 +1,9 @@
-# [ADR-0003] 피치 트래킹 엔진 전면 교체 및 VRAM 추론 최적화 아키텍처 도입
+# [ADR-003] 피치 트래킹 엔진 전면 교체 및 VRAM 추론 최적화 아키텍처 도입
 
-* **Status:** Accepted
+* **Status:** Accepted (Refined by [ADR-012](./012-task-sandbox-and-dynamic-vram-recovery.md))
 * **Date:** 2026-03-03
 * **Category:** Core Algorithm / ML Engineering
+* **Related Documents:** [012-task-sandbox-and-dynamic-vram-recovery.md](./012-task-sandbox-and-dynamic-vram-recovery.md), [Backend_devlog.md](../devlogs/Backend_devlog.md), [Transcription_devlog.md](../devlogs/Transcription_devlog.md)
 
 ## 1. Context (배경)
 
@@ -42,3 +43,7 @@ Phase 1 파이프라인에서는 베이스 피치(f0) 추출을 위해 전통적
 * **Negative (Mitigated):**
     * 오디오를 청크로 자를 때 모델 내부의 합성곱 패딩(Padding) 로직으로 인해 끝단 프레임이 잘려 나가거나 밀리는 현상이 발생할 수 있다.
     * **Mitigation (완화):** 이를 방지하기 위해 청크 사이즈를 반드시 `hop_length`의 배수로 정렬하고, 마지막 청크가 모델 요구 최소 샘플(1024)보다 작을 경우 Constant Padding을 추가한 뒤 병합 후 정확한 인덱스로 재절사(Truncation)하는 방어 로직을 코드에 포함시켰다.
+
+## 5. Addendum (2026-12-23)
+* **정상 추론 루프의 `torch.cuda.empty_cache()` 제거 (Phase 8 성능 정상화):** 문서 2장 2항의 "루프마다 `del`과 `torch.cuda.empty_cache()` 호출"은 매 청크마다 PyTorch 캐싱 할당자(Caching Allocator)를 무력화하고 불필요한 CPU-GPU 강제 동기화 병목을 유발함이 확인되었다. 현재 `src/transcription/tracker.py`에서는 정상 추론 루프 끝단의 수동 캐시 클리어를 전면 삭제하여 추론 스루풋(RTF)을 약 4.1% 개선했으며, `del`/`torch.cuda.empty_cache()`/`torch.cuda.ipc_collect()`/`gc.collect()`는 실제 OOM이 발생한 `except RuntimeError` 동적 배치 백오프 블록([ADR-012](./012-task-sandbox-and-dynamic-vram-recovery.md))에만 격리되어 있다.
+* **청크 경계 프레임 중복 절삭 (Phase 7 Time Desync 방어):** 30초 청크 병합 시 경계 프레임이 1프레임씩 중복 적재되어 타임스탬프가 밀리는 현상을 막기 위해, 마지막 청크를 제외한 모든 청크 출력에 `[:-1]` 슬라이싱을 적용했다.
