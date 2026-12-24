@@ -1,8 +1,9 @@
-# [ADR-0004] Onset 탐지 기반의 스마트 옥타브 보정 및 파이프라인 재배치
+# [ADR-004] Onset 탐지 기반의 스마트 옥타브 보정 및 파이프라인 재배치
 
-* **Status:** Accepted
+* **Status:** Superseded by [ADR-011](./011-onset-bounded-filtering-and-wobble-buffer.md)
 * **Date:** 2026-03-03
 * **Category:** Core Algorithm / DSP Post-processing
+* **Related Documents:** [011-onset-bounded-filtering-and-wobble-buffer.md](./011-onset-bounded-filtering-and-wobble-buffer.md), [Transcription_devlog.md](../devlogs/Transcription_devlog.md), [evaluation_record.md](../devlogs/evaluation_record.md)
 
 ## 1. Context (배경)
 
@@ -38,3 +39,9 @@ Pandas의 `Rolling.median()` 함수는 윈도우 내 결측치를 무시하거�
 * **Negative (Mitigated):**
     * 옥타브 보정을 위해 원본 오디오 파형 전체를 한 번 더 스캔하여 Onset Envelope를 계산해야 하므로, 후처리 연산 시간이 소폭(약 1~2초) 증가한다.
     * **Mitigation (완화):** 피치 트래킹과 완전히 동일한 `sr` 및 `hop_length`를 사용하여 Onset 프레임 배열을 추출함으로써, 복잡한 시간축 보간(Interpolation) 연산을 생략하고 1:1 인덱스 매핑만으로 O(N) 시간 복잡도 내에 검사를 마칠 수 있도록 최적화했다.
+
+## 5. Addendum (2026-12-23)
+본 결정의 두 핵심 축(Rolling Median 기반 보정 및 `NaN` 마스킹 후행 배치)은 Phase 8 벤치마크 과정에서 구조적 결함이 확인되어 현재 `src/transcription/tracker.py`에서는 다음과 같이 전면 대체되었다.
+* **Onset 기반 파티션 필터링으로 대체 (`ADR-011`):** 고정 윈도우 Rolling Median은 옥타브 에러가 윈도우 이상 지속될 때 기준선이 오염값으로 동화되는 정적 트렌드 오염(Static Trend Assimilation)을 유발했다. 현재 `clean_octave_errors_smart`는 `onset_mask` 경계로 세그먼트를 분할해 각 세그먼트 내부의 유효 프레임 중앙값 대비 ±1옥타브(±12) 및 ±2옥타브(±24) 도약을 보정한다.
+* **신뢰도 `NaN` 마스킹 순서 역전 (Phase 8.1 Zero-F1 수정):** 세그먼트 필터링은 유효 프레임(`~np.isnan`)만 추려 중앙값을 계산하므로 기존 Pandas Rolling 윈도우의 `NaN` 전파 문제가 사라졌다. 반면 무음 구간의 저신뢰도 노이즈를 마스킹하지 않은 채 옥타브 보정을 먼저 실행하면 세그먼트 중앙값이 오염되어 고품질 트랙의 F1이 0%로 붕괴하는 역전 버그가 발생했다. 이에 따라 주파수 대역별 신뢰도 마스킹(`<80Hz: 0.2`, `80~200Hz: 0.4`, `>200Hz: 0.6`) 및 `f0 > fmax` 마스킹을 `clean_octave_errors_smart` 호출 **이전으로 선행 배치**했다.
+* **아티팩트 저항 온셋 필터링 보강 (Phase 8.4):** `onset_mask` 생성 시 타격점 이후 5프레임 윈도우 내 `confidence >= 0.4`가 **연속 2프레임** 이상 유지되는 경우만 유효 타격으로 승인해 1프레임 CNN 스파이크에 의한 세그먼트 오분할을 차단했다.
