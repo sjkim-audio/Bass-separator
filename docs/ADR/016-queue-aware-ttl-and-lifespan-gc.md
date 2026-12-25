@@ -1,9 +1,9 @@
 # [ADR-016] 스토리지 OOS 방어를 위한 Queue-Aware TTL 및 Lifespan 가비지 컬렉션
 
-* **Status:** Accepted
+* **Status:** Accepted (Refined by [ADR-019](./019-celery-redis-distributed-task-queue.md))
 * **Date:** 2026-09-02 (Retroactively Documented for Pre-Phase 9)
 * **Category:** Backend-Infra / Resource Management
-* **Related Documents:** [Backend_devlog.md](../devlogs/Backend_devlog.md)
+* **Related Documents:** [Backend_devlog.md](../devlogs/Backend_devlog.md), [Celery_Integration_devlog.md](../devlogs/Celery_Integration_devlog.md), [019-celery-redis-distributed-task-queue.md](./019-celery-redis-distributed-task-queue.md)
 
 ## 1. Context (배경)
 
@@ -34,4 +34,9 @@ Phase 7에서 다중 요청의 파일 I/O 충돌을 막기 위해 고유 `task_i
     * 장기 가동 환경에서도 `outputs/` 디렉토리의 용량 팽창이 완벽히 통제된다.
     * 대기열 병목 상태에서도 파일 다운로드 안정성이 보장된다.
 * **Negative & Limitations:**
-    * 서버 부팅 시 디스크 I/O 탐색(`os.listdir`, `getmtime`)이 발생하므로, 누적된 파일이 극단적으로 많을 경우 런타임 초기화가 수 초 지연될 수 있다[cite: 1]. 단, 현재 서비스 규모에서는 무시할 수 있는 수준이다.
+    * 서버 부팅 시 디스크 I/O 탐색(`os.listdir`, `getmtime`)이 발생하므로, 누적된 파일이 극단적으로 많을 경우 런타임 초기화가 수 초 지연될 수 있다. 단, 현재 서비스 규모에서는 무시할 수 있는 수준이다.
+
+## 5. Addendum (2026-12-26)
+Phase 9-2에서 추론 파이프라인이 Celery 워커로 물리적 분리됨에 따라([ADR-019](./019-celery-redis-distributed-task-queue.md)), 본 문서의 Queue-Aware TTL 및 Lifespan GC 구현은 다음과 같이 고도화되었다.
+* **Celery 지연 태스크 기반 Queue-Aware TTL 이관:** 워커의 `asyncio.run()` 종료 시 미완료 코루틴 타이머(`asyncio.sleep`)가 강제 취소되는 한계를 해소하기 위해, `app/worker.py`에 독립 클린업 태스크(`worker.cleanup_sandbox`)를 신설했다. `run_pipeline_celery_task`는 실제 추론이 실행(`executed=True`)되고 종료된 시점에 `cleanup_sandbox_task.apply_async(args=[str(task_out_dir)], countdown=ttl_sec)`를 예약하며, 브로커 일시 장애로 예약에 실패하더라도 예외를 격리하고 FastAPI Lifespan GC로 정리를 위임한다.
+* **절대 경로(`RESULT_DIR`) 통일 및 Lifespan 책임 분리:** API 서버(`app/main.py`)와 워커(`app/worker.py`)가 실행 작업 디렉토리(CWD)에 무관하게 동일한 스토리지를 참조하도록 `PROJECT_ROOT / "outputs"` 기준 절대 경로(또는 `RESULT_DIR` 환경변수 오버라이드)로 통일했다. FastAPI `lifespan`은 `RESULT_DIR.iterdir()` 기반 만료 샌드박스(`st_mtime > 3600`) 삭제만 전담하며, DB 고아 태스크(`PROCESSING` $\rightarrow$ `FAILED`) 정산은 워커 기동 시그널(`@worker_ready.connect`)로 분리 이관했다.
