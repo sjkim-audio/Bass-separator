@@ -1,9 +1,9 @@
 # [ADR-017] DB 커넥션 풀 보호를 위한 단명 세션(Short-lived Session) 패턴 및 연산 격리
 
-* **Status:** Accepted
+* **Status:** Accepted (Refined by [ADR-019](./019-celery-redis-distributed-task-queue.md))
 * **Date:** 2026-09-26 (Retroactively Documented for Phase 9)
 * **Category:** Backend-Infra / Database
-* **Related Documents:** [SQL_Integration_devlog.md](../devlogs/SQL_Integration_devlog.md)
+* **Related Documents:** [SQL_Integration_devlog.md](../devlogs/SQL_Integration_devlog.md), [Celery_Integration_devlog.md](../devlogs/Celery_Integration_devlog.md), [019-celery-redis-distributed-task-queue.md](./019-celery-redis-distributed-task-queue.md)
 
 ## 1. Context (배경)
 
@@ -35,3 +35,8 @@ AI 알고리즘 모듈(`src/core/pipeline.py`)은 오디오를 받아 악보 데
     * 웹 서버(FastAPI)와 인프라(DB), 그리고 AI 도메인의 역할 분리(SoC)가 명확해졌다.
 * **Negative & Limitations:** 
     * 단일 태스크의 전체 상태 전이를 처리하기 위해 `app/main.py` 내부에서 DB 세션을 열고 닫는 보일러플레이트 코드(`async with ...`)가 3~4번 중복 발생하여 코드의 길이는 다소 길어졌다. (이는 인프라 안정성을 위해 수용한 트레이드오프다.)
+
+## 5. Addendum (2026-12-26)
+Phase 9-2에서 분산 추론 워커(Celery)가 분리 도입됨에 따라([ADR-019](./019-celery-redis-distributed-task-queue.md)), 단명 세션과 DB 커넥션 관리 전략이 다음과 같이 확장되었다.
+* **트랜잭션 경계 이관:** `app/main.py`는 FastAPI 의존성 주입(`Depends(get_db)`)을 통해 작업 생성(`PENDING`), 브로커 장애 시 롤백(`FAILED`), 상태 조회(`GET /tasks/{task_id}`)만 수행한다. 추론 수명주기(`PROCESSING` $\rightarrow$ `SUCCESS` / `FAILED`) 및 `@worker_ready.connect` 고아 태스크 정산의 단명 세션(`AsyncSessionLocal`)은 모두 `app/worker.py`로 이관되었으며, `src/core/pipeline.py`의 DB 무관성 원칙은 그대로 유지된다.
+* **실행 주체별 커넥션 풀 동적 이원화 (`QueuePool` vs `NullPool`):** Celery 워커는 태스크마다 `asyncio.run()`으로 새 이벤트 루프를 생성·폐쇄하므로, 기존 `QueuePool` 커넥션 재사용 시 `asyncpg`의 이벤트 루프 교차 바인딩 오류(`RuntimeError`)가 발생한다. 이를 차단하기 위해 `app/database/core.py`에서 FastAPI 서버는 `AsyncAdaptedQueuePool`(`pool_size=5`, `max_overflow=10`, `pool_recycle=1800`, `pool_pre_ping=True`)을 유지하고, Celery 워커(`IS_CELERY_WORKER=true` 또는 `celery` CLI 감지)에서는 `NullPool`을 강제하며 코루틴 `finally` 블록마다 `await engine.dispose()`를 호출하도록 분기했다.
