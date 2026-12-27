@@ -32,12 +32,12 @@
 git clone [https://github.com/sjkim-audio/Bass-separator.git](https://github.com/sjkim-audio/Bass-separator.git)
 cd Bass-separator
 
-# 환경 변수 템플릿 복사 후 로컬 DB/브로커 설정 기입
+# 로컬 네이티브 실행 시 환경 변수 템플릿 복사 후 로컬 DB/브로커 설정 기입
 cp .env.example .env
 ```
 
 ### 1. 전체 스택 구동 (Docker Compose — 권장 배포 방식)
-PostgreSQL, Redis, FastAPI 서버, Celery 추론 워커(`--pool=solo`) 컨테이너를 일괄 빌드 및 기동합니다. (API 컨테이너 기동 시 `alembic upgrade head` 마이그레이션이 자동 실행됩니다.)
+PostgreSQL, Redis, FastAPI 서버, Celery 추론 워커(`--pool=solo`) 컨테이너를 일괄 빌드 및 기동합니다. (`docker-compose.yml`에 정의된 컨테이너 기본 환경변수를 사용하며, API 컨테이너 기동 시 `alembic upgrade head` 마이그레이션이 자동 실행됩니다.)
 ```bash
 docker-compose up -d --build
 ```
