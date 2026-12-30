@@ -53,7 +53,6 @@ Phase 9-1을 통해 작업 상태의 RDBMS 영속화는 달성했으나, 연산 
   - `asyncio.run()` 종료 시 증발하는 코루틴 타이머를 대체하기 위해 `worker.cleanup_sandbox` 지연 태스크(`apply_async(countdown=3600)`) 도입.
 - [x] **Step 3: FastAPI 라우터 디커플링 및 자가 치유(Self-healing) 보강**
   - `app/main.py`에서 `BackgroundTasks`, `gpu_semaphore`, 코어 파이프라인 직접 임포트를 완전히 제거하고 Celery 태스크 발행(`.delay()`) 전용 Thin API Gateway로 개편.
-  - 서버 기동 시 `PROCESSING` 상태로 방치된 고아 레코드를 검색하여 `FAILED`로 정산하는 Lifespan 자가 치유(Self-healing) 로직 구현 완료.
   - 워커 기동 시(`@worker_ready.connect`) `PROCESSING` 상태로 방치된 고아 레코드를 검색하여 `FAILED`로 정산하는 자가 치유(Self-healing) 로직 및 브로커 장애 시 503 롤백 구현 완료.
 
 ## 5. 핵심 트러블슈팅 및 인프라 정합성 교정
@@ -77,7 +76,6 @@ Phase 9-1을 통해 작업 상태의 RDBMS 영속화는 달성했으나, 연산 
     *   **이슈 1 (Self-healing 위치 오류):** 고아 태스크(`PROCESSING` $\rightarrow$ `FAILED`) 복구 로직이 FastAPI `lifespan`에 위치해, 워커가 정상 추론 중일 때 API 서버만 재시작(`--reload`)되면 정상 작업이 강제 `FAILED` 처리되는 레이스 컨디션이 발생했다. 반대로 워커가 OOM으로 죽고 재기동될 때는 복구가 실행되지 않았다.
     *   **이슈 2 (Redis 장애 시 리소스 누수 및 경로 파편화):** `.delay()` 발행 실패 시 DB 레코드가 영구 `PENDING`으로 남고 임시 업로드 파일이 삭제되지 않았다. 또한 `RESULT_DIR = "outputs"` 상대 경로 지정으로 인해 실행 작업 디렉토리(CWD)가 달라질 경우 API 서버와 워커가 서로 다른 폴더를 참조해 404를 유발할 위험과 업로드 파일명 경로 순회(Path Traversal) 취약점이 존재했다.
     *   **해결:** 고아 태스크 정산을 `app/worker.py`의 `@worker_ready.connect` 시그널로 이관하고, `task_acks_late=True` 재전달 시 `PENDING` 상태가 아닌 태스크를 스킵하도록 방어해 OOM 무한 루프(Poison Pill)를 차단했다. `POST /transcribe`의 `.delay()` 실패 시 DB `FAILED` 롤백·임시 파일 삭제·HTTP 503 반환을 적용하고, 업로드 파일명 정제 및 `PROJECT_ROOT` 기준 `RESULT_DIR` 절대 경로 통일을 완료했다.
-
 
 ## 6. 아키텍처 한계점 및 트레이드오프 (Trade-offs & Limitations)
 
