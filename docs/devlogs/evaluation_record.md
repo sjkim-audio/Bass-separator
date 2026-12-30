@@ -200,9 +200,9 @@
 ### 3. 향후 과제 및 개선 방향 (Action Plan)
 
 1.  **음원 분리 모델 마이그레이션 (SDR/SAR 극복):** 
-    간섭 제거(SIR = 17.73 dB)는 우수하나 음질 왜곡(SAR = 6.54 dB)이 모델의 정확도를 발목 잡고 있으므로, 대역별 어텐션 기반의 SOTA 분리 모델(**BS-RoFormer**)로의 전환 검토[span_0](start_span)[span_0](end_span).
+    간섭 제거(SIR = 17.73 dB)는 우수하나 음질 왜곡(SAR = 6.54 dB)이 모델의 정확도를 발목 잡고 있으므로, 대역별 어텐션 기반의 SOTA 분리 모델(**BS-RoFormer**)로의 전환 검토.
 2.  **출력 생태계 확장 (Phase 9 진입):** 
-    텍스트 기반 ASCII 타브를 넘어, 음악적 평탄화를 거친 표준 악보 포맷(MusicXML 또는 GuitarPro `.gp5`) 직렬화 엔진 설계 착수[span_1](start_span)[span_1](end_span).
+    텍스트 기반 ASCII 타브를 넘어, 음악적 평탄화를 거친 표준 악보 포맷(MusicXML 또는 GuitarPro `.gp5`) 직렬화 엔진 설계 착수.
 
 </details>
 
@@ -265,3 +265,4 @@
     DSP 채보 알고리즘 자체의 검증은 상한선에 도달하여 완료되었으므로, 현재의 텍스트 타브 출력을 넘어 `MusicXML`(`.xml`) 또는 `GuitarPro`(`.gp5`) 형식의 파일을 생성하는 직렬화 렌더링 엔진 구축에 착수합니다.
 
 </details>
+
